@@ -48,6 +48,7 @@
 #include <complex>
 #include <deque>
 #include <filesystem>
+#include <asp/fs/std.hpp>
 #include <cstring>
 #include <optional>
 #include <functional>
@@ -61,6 +62,13 @@
 #include <vector>
 
 using namespace geode::prelude;
+
+// Geode 6 moved off std::filesystem: Mod::getSaveDir / getConfigDir now return asp::fs::Path.
+// The rest of this file still uses std::filesystem, so these hand back std paths, and
+// asPath() goes the other way for the Geode file helpers.
+static std::filesystem::path cbfSaveDir() { return Mod::get()->getSaveDir().toStdPath(); }
+static std::filesystem::path cbfConfigDir() { return Mod::get()->getConfigDir().toStdPath(); }
+static asp::fs::Path asPath(std::filesystem::path const& p) { return asp::fs::Path::fromStdPath(p); }
 
 namespace {
     constexpr int HOOK_PRIORITY = -1000000;
@@ -289,6 +297,7 @@ namespace {
         bool perLevel = true;        // v2.51: stage + switches remembered per level
         bool heatmap = true;         // v2.51: death marks on the progress bar
         bool saveDing = true;        // v2.56: ding when a click is saved
+        bool showWatermark = true;   // show-watermark setting: the "CBF | stage" label in levels
         CCLabelBMFont* hintLabel = nullptr;  // v2.51: training hint ("2t early")
         CCDrawNode* heatNode = nullptr;      // v2.51: death marks on the progress bar
         bool ufoSmart = true;        // v2.40: UFO landing + "could you have flapped again" scoring
@@ -740,6 +749,7 @@ namespace {
         buf.perLevel = mod->getSettingValue<bool>("per-level-settings");
         buf.heatmap = mod->getSettingValue<bool>("death-heatmap");
         buf.saveDing = mod->getSettingValue<bool>("save-ding");
+        buf.showWatermark = mod->getSettingValue<bool>("show-watermark");
         buf.moreTime = mod->getSettingValue<bool>("more-time-death-spots");
         buf.dashAutoRelease = mod->getSettingValue<bool>("dash-auto-release");
         buf.perfLog = mod->getSettingValue<bool>("perf-log");
@@ -860,8 +870,8 @@ namespace {
     }
 
     // v2.14: a run outside practice where auto-release can press for you is marked on screen.
-    // v2.46 watermark: whenever the buffer is on (any stage but OFF) the level shows it, and
-    // can't be turned off, so runs made with the mod are recognisable.
+    // v2.46 watermark: whenever the buffer is on (any stage but OFF) the level shows it.
+    // It can be switched off with the "show-watermark" setting (on by default).
     void refreshWatermark() {
         if (!buf.watermark) {
             return;
@@ -869,7 +879,7 @@ namespace {
         // hidden in practice mode (practice runs can't be submitted, and on phones it sat on the
         // checkpoint buttons); always shown in normal mode while the buffer is on
         auto* layer = GameManager::get()->m_playLayer;
-        buf.watermark->setVisible(buf.enabled && !(layer && layer->m_isPracticeMode));
+        buf.watermark->setVisible(buf.showWatermark && buf.enabled && !(layer && layer->m_isPracticeMode));
         buf.watermark->setString(fmt::format("CBF  |  {}", stageText()).c_str());
     }
 
@@ -933,8 +943,8 @@ namespace {
 
         bool copied = geode::utils::clipboard::write(text);
         std::error_code ec;
-        std::filesystem::create_directories(mod->getSaveDir(), ec);
-        std::ofstream(mod->getSaveDir() / "console-export.txt", std::ios::trunc) << text;
+        std::filesystem::create_directories(cbfSaveDir(), ec);
+        std::ofstream(cbfSaveDir() / "console-export.txt", std::ios::trunc) << text;
         say("console {} ({} lines) + saved to console-export.txt", copied ? "copied to clipboard" : "NOT copied", exportLines.size());
     }
 
@@ -2374,7 +2384,7 @@ namespace {
     std::filesystem::path memoryFile() {
         // v2.37: slices keyed by the real position. v2.75: _v3, a fresh start after the
         // prediction fixes of v2.61-v2.74 (old files learned from the buggy versions)
-        return Mod::get()->getSaveDir() / "memory" / (memoryKey + "_v3.txt");
+        return cbfSaveDir() / "memory" / (memoryKey + "_v3.txt");
     }
 
     size_t memorySpots() {
@@ -4077,7 +4087,7 @@ namespace {
     std::string lastBench;        // last result, for the stats popup
 
     std::filesystem::path benchFile() {
-        return Mod::get()->getSaveDir() / "bench" / (memoryKey + ".txt");
+        return cbfSaveDir() / "bench" / (memoryKey + ".txt");
     }
 
     size_t benchSavedTicks() {
@@ -4244,8 +4254,8 @@ namespace {
         say("run check: {} | max error {:.1f}u{} | {:.0f} ms", lastBench, maxErr,
             std::abs(r.dt - buf.tickLength) > 1e-4f ? " | recorded at another frame rate" : "", ms);
         std::error_code ec;
-        std::filesystem::create_directories(Mod::get()->getSaveDir(), ec);
-        std::ofstream(Mod::get()->getSaveDir() / "run-check-results.txt", std::ios::app)
+        std::filesystem::create_directories(cbfSaveDir(), ec);
+        std::ofstream(cbfSaveDir() / "run-check-results.txt", std::ios::app)
             << Mod::get()->getVersion().toVString() << ' ' << memoryKey << ": " << lastBench << '\n';
     }
 
@@ -5309,7 +5319,7 @@ namespace online {
     }
 
     std::filesystem::path autoplayFile() {
-        return Mod::get()->getSaveDir() / "autoplay" / (autoplay.saveKey + ".txt");
+        return cbfSaveDir() / "autoplay" / (autoplay.saveKey + ".txt");
     }
 
     void autoplayKey(PlayLayer* layer) {
@@ -5485,7 +5495,7 @@ namespace online {
     };
 
     std::filesystem::path macroDir() {
-        return Mod::get()->getConfigDir() / "macros";
+        return cbfConfigDir() / "macros";
     }
 
     struct Macro {
@@ -6295,7 +6305,7 @@ namespace online {
                 std::filesystem::create_directories(dir, ec);
                 std::filesystem::remove(dir / fmt::format("{}.gdr", levelId), ec);
                 std::filesystem::remove(dir / fmt::format("{}.gdr.json", levelId), ec);
-                (void)file::writeBinarySafe(path, ByteSpan(best.data));
+                (void)file::writeBinarySafe(asPath(path), ByteSpan(best.data));
                 if (best.m.author.empty()) {
                     best.m.author = best.o.author;
                 }
@@ -6515,7 +6525,7 @@ namespace online {
             std::filesystem::create_directories(dir, ec);
             std::filesystem::remove(dir / fmt::format("{}.gdr", levelId), ec);
             std::filesystem::remove(dir / fmt::format("{}.gdr.json", levelId), ec);
-            (void)file::writeBinarySafe(dir / fmt::format("{}{}", levelId, json ? ".gdr.json" : ".gdr"), ByteSpan(data));
+            (void)file::writeBinarySafe(asPath(dir / fmt::format("{}{}", levelId, json ? ".gdr.json" : ".gdr")), ByteSpan(data));
             std::string credit = fmt::format("{} by {} ({}, GD {:.4f})", o.file, o.author.empty() ? m->author : o.author, o.source, m->gameVersion);
             Macro got = std::move(*m);
             queueInMainThread([got, credit, levelId, o] {
@@ -10703,6 +10713,7 @@ class BufferMenu : public geode::Popup {
         { "training-mode", "Training Hints", "Tells you when you were early" },
         { "death-heatmap", "Death Heatmap", "Your deaths on the progress bar" },
         { "save-ding", "Ding On Save", "A sound when a click is saved" },
+        { "show-watermark", "Show Watermark", "The CBF label in the corner of a level" },
         { "performance-mode", "Performance Mode", "Lighter searches for weak phones" },
     };
     static constexpr char const* TABS[] = { "Log", "Stage", "Modes", "Tools", "Account" };  // test 91: Account
@@ -12377,7 +12388,7 @@ private:
     void onMacros(CCObject*) {
         std::error_code ec;
         std::filesystem::create_directories(macroDir(), ec);
-        file::openFolder(macroDir());
+        file::openFolder(asPath(macroDir()));
     }
 
     void onTakeOver(CCObject*) {
@@ -13704,9 +13715,12 @@ class $modify(BufMenuLayer, MenuLayer) {
         }
         auto* item = CCMenuItemSpriteExtra::create(sprite, this, menu_selector(BufMenuLayer::onBufferMenu));
         item->setID("click-before-frames-button"_spr);
-        if (auto* bottom = this->getChildByID("bottom-menu")) {
-            bottom->addChild(item);
-            bottom->updateLayout();
+        // show-menu-button setting: off leaves the button off the main screen
+        if (Mod::get()->getSettingValue<bool>("show-menu-button")) {
+            if (auto* bottom = this->getChildByID("bottom-menu")) {
+                bottom->addChild(item);
+                bottom->updateLayout();
+            }
         }
         CBF_STEP("main menu: update check");
         checkForUpdate();
