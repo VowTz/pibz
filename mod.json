@@ -357,6 +357,18 @@
 			"description": "Red marks on the progress bar where level memory saw you die; brighter = more deaths.",
 			"default": true
 		},
+		"show-menu-button": {
+			"type": "bool",
+			"name": "Show main menu button",
+			"description": "Shows the CBF button in the bottom menu of the main screen. Off hides it (takes effect next time the main menu loads). You can still open the mod menu from the pause menu in a level.",
+			"default": true
+		},
+		"show-watermark": {
+			"type": "bool",
+			"name": "Show watermark",
+			"description": "Shows the small 'CBF | stage' label in the corner of a level while the buffer is on (hidden in practice mode either way). Off hides it. The AUTOPLAY and AUTO INPUTS ON labels are separate and always show.",
+			"default": true
+		},
 		"save-ding": {
 			"type": "bool",
 			"name": "Ding on save",
