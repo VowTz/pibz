@@ -66,8 +66,8 @@ using namespace geode::prelude;
 // Geode 6 moved off std::filesystem: Mod::getSaveDir / getConfigDir now return asp::fs::Path.
 // The rest of this file still uses std::filesystem, so these hand back std paths, and
 // asPath() goes the other way for the Geode file helpers.
-static std::filesystem::path cbfSaveDir() { return Mod::get()->getSaveDir().toStdPath(); }
-static std::filesystem::path cbfConfigDir() { return Mod::get()->getConfigDir().toStdPath(); }
+static std::filesystem::path cbfSaveDir() { return Mod::get()->getSaveDir().toStdPath().unwrapOrDefault(); }
+static std::filesystem::path cbfConfigDir() { return Mod::get()->getConfigDir().toStdPath().unwrapOrDefault(); }
 static asp::fs::Path asPath(std::filesystem::path const& p) { return asp::fs::Path::fromStdPath(p); }
 
 namespace {
@@ -1215,13 +1215,11 @@ namespace {
         ghost->m_affectedByForces = real->m_affectedByForces;
         ghost->m_stateBoostX = real->m_stateBoostX;
         ghost->m_stateBoostY = real->m_stateBoostY;
-        ghost->m_stateNoStickX = real->m_stateNoStickX;
-        ghost->m_stateNoStickY = real->m_stateNoStickY;
         ghost->m_stateHitHead = real->m_stateHitHead;
         ghost->m_stateFlipGravity = real->m_stateFlipGravity;
         ghost->m_stateNoAutoJump = real->m_stateNoAutoJump;
         ghost->m_stateScale = real->m_stateScale;
-        ghost->m_maybeStateForce2 = real->m_maybeStateForce2;
+        ghost->m_stateNoWallPush = real->m_stateNoWallPush;
     }
 
     // Your recent input timings, so predictions model what you actually do instead of
@@ -2658,7 +2656,7 @@ namespace {
 
     // v3.0 test 27: the level index's objects near a hidden player that GD didn't give it this step
     void injectOffscreen(PlayLayer* layer, PlayerObject* ghost, float dt) {
-        static gd::vector<GameObject*> extra;
+        static std::vector<GameObject*> extra;
         extra.clear();
         auto pos = ghost->getPosition();
         int b = static_cast<int>(std::floor(pos.x / 64.f));
@@ -4977,7 +4975,7 @@ namespace online {
             while (true) {
                 if (Mod::get()->getSettingValue<bool>("online-players")) {
                     auto res = web::WebRequest()
-                        .timeout(std::chrono::seconds(10))
+                        .timeout(asp::Duration::fromSecs(10))
                         .userAgent("ClickBeforeFrames")
                         .header("Content-Type", "application/json")
                         .bodyString(body)
@@ -5036,7 +5034,7 @@ namespace online {
             }
             std::string url = fmt::format("{}/api/account?id={}", online::URL, online::id());
             std::thread([url] {
-                auto res = web::WebRequest().timeout(std::chrono::seconds(15)).userAgent("ClickBeforeFrames").getSync(url);
+                auto res = web::WebRequest().timeout(asp::Duration::fromSecs(15)).userAgent("ClickBeforeFrames").getSync(url);
                 Stats st;
                 if (res.ok()) {
                     if (auto j = res.json(); j.isOk()) {
@@ -5080,7 +5078,7 @@ namespace online {
             dirty = true;
             std::string body = fmt::format(R"({{"id":"{}"}})", online::id());
             std::thread([body] {
-                auto res = web::WebRequest().timeout(std::chrono::seconds(15)).userAgent("ClickBeforeFrames").header("Content-Type", "application/json")
+                auto res = web::WebRequest().timeout(asp::Duration::fromSecs(15)).userAgent("ClickBeforeFrames").header("Content-Type", "application/json")
                     .bodyString(body).postSync(std::string(online::URL) + "/api/link/start");
                 std::string c, url;
                 if (res.ok()) {
@@ -5105,7 +5103,7 @@ namespace online {
                 });
                 for (int i = 0; i < 200; ++i) {
                     std::this_thread::sleep_for(std::chrono::seconds(3));
-                    auto p = web::WebRequest().timeout(std::chrono::seconds(10)).userAgent("ClickBeforeFrames")
+                    auto p = web::WebRequest().timeout(asp::Duration::fromSecs(10)).userAgent("ClickBeforeFrames")
                         .getSync(fmt::format("{}/api/link/poll?code={}", online::URL, c));
                     if (!p.ok()) {
                         continue;
@@ -6050,7 +6048,7 @@ namespace online {
 
     // the page's data: <script data-page="app" type="application/json">{...}</script>
     std::optional<matjson::Value> hyperbolusPage(std::string const& url) {
-        auto res = web::WebRequest().timeout(std::chrono::seconds(20)).userAgent("ClickBeforeFrames").getSync(url);
+        auto res = web::WebRequest().timeout(asp::Duration::fromSecs(20)).userAgent("ClickBeforeFrames").getSync(url);
         if (!res.ok()) {
             return std::nullopt;
         }
@@ -6094,7 +6092,7 @@ namespace online {
             for (int page = 1; page <= std::min(last, 8); ++page) {
                 // test 71: Hyperbolus's own API (the level page's data before)
                 std::optional<matjson::Value> data;
-                auto api = web::WebRequest().timeout(std::chrono::seconds(20)).userAgent("ClickBeforeFrames")
+                auto api = web::WebRequest().timeout(asp::Duration::fromSecs(20)).userAgent("ClickBeforeFrames")
                     .getSync(fmt::format("https://hyperbolus.net/api/macros?level_id={}&format=gdr&page={}", levelId, page));
                 if (api.ok()) {
                     if (auto j = api.json(); j.isOk()) {
@@ -6155,7 +6153,7 @@ namespace online {
                 };
                 std::string want = norm(levelName);
                 std::string base = "https://raw.githubusercontent.com/downupstudio/macrodash/main/";
-                auto idx = web::WebRequest().timeout(std::chrono::seconds(15)).userAgent("ClickBeforeFrames").getSync(base + "macros-data.js");
+                auto idx = web::WebRequest().timeout(asp::Duration::fromSecs(15)).userAgent("ClickBeforeFrames").getSync(base + "macros-data.js");
                 if (idx.ok() && !want.empty()) {
                     std::string js = idx.string().unwrapOr("");
                     auto field = [](std::string const& chunk, std::string const& key) -> std::string {
@@ -6194,7 +6192,7 @@ namespace online {
                         q += fmt::format("%{:02X}", c);
                     }
                 }
-                auto res = web::WebRequest().timeout(std::chrono::seconds(15)).userAgent("ClickBeforeFrames")
+                auto res = web::WebRequest().timeout(asp::Duration::fromSecs(15)).userAgent("ClickBeforeFrames")
                     .getSync(fmt::format("https://astral-api.gwddos.workers.dev/api/macros?page=1&limit=50&search={}", q));
                 if (res.ok()) {
                     if (auto j = res.json(); j.isOk() && j.unwrap()["macros"].isArray()) {
@@ -6249,7 +6247,7 @@ namespace online {
                     ++skippedBad;
                     continue;
                 }
-                auto file = web::WebRequest().timeout(std::chrono::seconds(60)).userAgent("ClickBeforeFrames").followRedirects(true).getSync(o.url);
+                auto file = web::WebRequest().timeout(asp::Duration::fromSecs(60)).userAgent("ClickBeforeFrames").followRedirects(true).getSync(o.url);
                 if (!file.ok()) {
                     continue;
                 }
@@ -6357,7 +6355,7 @@ namespace online {
     std::vector<MacroChoice> listMacroChoices(int levelId, std::string const& levelName, std::string const& print, int myTps) {
         std::vector<MacroChoice> out;
         auto get = [](std::string const& url) {
-            return web::WebRequest().timeout(std::chrono::seconds(15)).userAgent("ClickBeforeFrames").followRedirects(true).getSync(url);
+            return web::WebRequest().timeout(asp::Duration::fromSecs(15)).userAgent("ClickBeforeFrames").followRedirects(true).getSync(url);
         };
         // the global brain
         if (!std::string_view(online::URL).empty() && !print.empty()) {
@@ -6499,7 +6497,7 @@ namespace online {
         std::filesystem::path dir = macroDir();
         OnlineMacro o = c.o;
         std::thread([levelId, o, dir] {
-            auto file = web::WebRequest().timeout(std::chrono::seconds(60)).userAgent("ClickBeforeFrames").followRedirects(true).getSync(o.url);
+            auto file = web::WebRequest().timeout(asp::Duration::fromSecs(60)).userAgent("ClickBeforeFrames").followRedirects(true).getSync(o.url);
             if (!file.ok()) {
                 queueInMainThread([o] { say("autoplay: couldn't download {} from {}", o.file, o.source); });
                 return;
@@ -6558,7 +6556,7 @@ namespace online {
         }
         bool autoTps = Mod::get()->getSettingValue<bool>("macro-auto-tps");
         std::thread([levelId, print, tps, skip, forceTps, autoTps] {
-            auto res = web::WebRequest().timeout(std::chrono::seconds(15)).userAgent("ClickBeforeFrames")
+            auto res = web::WebRequest().timeout(asp::Duration::fromSecs(15)).userAgent("ClickBeforeFrames")
                 .getSync(fmt::format("{}/api/runs?level={}&hash={}&tps={}{}", online::URL, levelId, print, tps, skip.empty() ? "" : "&skip=" + skip));
             std::optional<Macro> got;
             int confirms = 0, replays = 0, fails = 0;
@@ -7289,7 +7287,7 @@ namespace online {
         autoplay.brainReported = true;
         std::string body = fmt::format(R"({{"id":"{}","key":"{}","ok":{}}})", online::id(), autoplay.brainKey, ok ? "true" : "false");
         std::thread([body] {
-            (void)web::WebRequest().timeout(std::chrono::seconds(15)).userAgent("ClickBeforeFrames").header("Content-Type", "application/json")
+            (void)web::WebRequest().timeout(asp::Duration::fromSecs(15)).userAgent("ClickBeforeFrames").header("Content-Type", "application/json")
                 .bodyString(body).postSync(std::string(online::URL) + "/api/runs/result");
         }).detach();
     }
@@ -7324,7 +7322,7 @@ namespace online {
         size_t n = autoplay.runFlips.size();
         size_t pos = autoplay.runFixes.size();
         std::thread([body, n, pos] {
-            auto res = web::WebRequest().timeout(std::chrono::seconds(20)).userAgent("ClickBeforeFrames").header("Content-Type", "application/json")
+            auto res = web::WebRequest().timeout(asp::Duration::fromSecs(20)).userAgent("ClickBeforeFrames").header("Content-Type", "application/json")
                 .bodyString(body).postSync(std::string(online::URL) + "/api/runs");
             bool confirmed = res.ok() && res.string().unwrapOr("").find("\"confirmed\":true") != std::string::npos;
             queueInMainThread([ok = res.ok(), confirmed, n, pos] {
@@ -12720,7 +12718,7 @@ class $modify(BufPlayLayer, PlayLayer) {
         finishDrift(" (died)");
     }
 
-    bool init(GJGameLevel* level, bool useReplay, bool dontCreateObjects) {
+    bool init(GJGameLevel* level, bool dontCreateObjects) {
         // v2.99.6: the last level was replaced without being quit (seen with Versus, which
         // opens levels on its own). Its nodes are already freed, and the new level can even
         // be created at the same address, so `buf.owner == this` matched during loading and
@@ -12729,7 +12727,7 @@ class $modify(BufPlayLayer, PlayLayer) {
         if (buf.owner) {
             forgetLeftLevel();
         }
-        if (!PlayLayer::init(level, useReplay, dontCreateObjects)) {
+        if (!PlayLayer::init(level, dontCreateObjects)) {
             return false;
         }
         dropGhosts();
@@ -13055,7 +13053,7 @@ class $modify(BufEffectGameObject, EffectGameObject) {
         (void)self.setHookPriority("EffectGameObject::triggerObject", HOOK_PRIORITY);
     }
 
-    void triggerObject(GJBaseGameLayer* layer, int uniqueID, gd::vector<int> const* remapKeys) {
+    void triggerObject(GJBaseGameLayer* layer, int uniqueID, std::vector<int> const* remapKeys) {
         if (buf.simulating) {
             return;
         }
@@ -13460,6 +13458,10 @@ namespace {
         if (info["id"].asString().unwrapOr("") != Mod::get()->getID()) {
             return Err("the download is a different mod");
         }
+        // never install a build made for another Geometry Dash version over this one
+        if (info["gd"][GEODE_PLATFORM_SHORT_IDENTIFIER_NOARCH].asString().unwrapOr("") != GEODE_GD_VERSION_STRING) {
+            return Err("the download is for another Geometry Dash version");
+        }
         GEODE_UNWRAP_INTO(auto version, info["version"].asString());
         return VersionInfo::parse(version);
     }
@@ -13495,7 +13497,7 @@ namespace {
             };
             if (url.empty()) {
                 auto res = web::WebRequest()
-                    .timeout(std::chrono::seconds(15))
+                    .timeout(asp::Duration::fromSecs(15))
                     .userAgent("ClickBeforeFrames")
                     .header("Accept", "application/vnd.github+json")
                     .getSync(RELEASE_API);
@@ -13512,7 +13514,7 @@ namespace {
                 return fail("The latest release has no .geode file yet.");
             }
             auto file = web::WebRequest()
-                .timeout(std::chrono::seconds(120))
+                .timeout(asp::Duration::fromSecs(120))
                 .userAgent("ClickBeforeFrames")
                 .followRedirects(true)
                 .getSync(url);
@@ -13608,7 +13610,7 @@ namespace {
         std::thread([] {
             // test 90: the version uploaded on the CBF site's admin page comes first (GitHub otherwise)
             if (!std::string_view(online::URL).empty()) {
-                auto site = web::WebRequest().timeout(std::chrono::seconds(10)).userAgent("ClickBeforeFrames")
+                auto site = web::WebRequest().timeout(asp::Duration::fromSecs(10)).userAgent("ClickBeforeFrames")
                     .getSync(std::string(online::URL) + "/api/latest");
                 if (site.ok()) {
                     if (auto j = site.json(); j.isOk()) {
@@ -13640,7 +13642,7 @@ namespace {
                 }
             }
             auto res = web::WebRequest()
-                .timeout(std::chrono::seconds(10))
+                .timeout(asp::Duration::fromSecs(10))
                 .userAgent("ClickBeforeFrames")
                 .header("Accept", "application/vnd.github+json")
                 .getSync(RELEASE_API);
@@ -13663,7 +13665,7 @@ namespace {
             if (latest.isErr()) {
                 // a release named something else: the version inside its .geode decides
                 auto file = web::WebRequest()
-                    .timeout(std::chrono::seconds(60))
+                    .timeout(asp::Duration::fromSecs(60))
                     .userAgent("ClickBeforeFrames")
                     .followRedirects(true)
                     .getSync(url);
@@ -13894,12 +13896,12 @@ class $modify(BufBaseGameLayer, GJBaseGameLayer) {
         return GJBaseGameLayer::canBeActivatedByPlayer(player, object);
     }
 
-    void collisionCheckObjects(PlayerObject* player, gd::vector<GameObject*>* objects, int objectCount, float dt) {
+    void collisionCheckObjects(PlayerObject* player, std::vector<GameObject*>* objects, int objectCount, float dt) {
         if (!buf.simulating) {
             GJBaseGameLayer::collisionCheckObjects(player, objects, objectCount, dt);
             return;
         }
-        static gd::vector<GameObject*> relevant;
+        static std::vector<GameObject*> relevant;
         relevant.clear();
         if (static_cast<int>(relevant.capacity()) < objectCount) {
             relevant.reserve(objectCount);
@@ -14148,7 +14150,7 @@ class $modify(BufBaseGameLayer, GJBaseGameLayer) {
     // Toggle orbs, orbs / pads / collectibles with groups, item and counter triggers could
     // otherwise toggle or spawn groups and change item counters for real (once per
     // prediction run, many times a click), which broke triggers in some levels.
-    void toggleGroupTriggered(int group, bool activate, gd::vector<int> const& remapKeys, int triggerID, int controlID) {
+    void toggleGroupTriggered(int group, bool activate, std::vector<int> const& remapKeys, int triggerID, int controlID) {
         if (buf.simulating) {
             // v2.75: a toggle orb that switches a group off: the ghost stops colliding with
             // that group for the rest of this prediction (the real objects aren't touched)
@@ -14161,7 +14163,7 @@ class $modify(BufBaseGameLayer, GJBaseGameLayer) {
         GJBaseGameLayer::toggleGroupTriggered(group, activate, remapKeys, triggerID, controlID);
     }
 
-    void spawnGroup(int group, bool ordered, double delay, gd::vector<int> const& remapKeys, int triggerID, int controlID) {
+    void spawnGroup(int group, bool ordered, double delay, std::vector<int> const& remapKeys, int triggerID, int controlID) {
         if (buf.simulating) {
             return;
         }
@@ -14201,7 +14203,7 @@ class $modify(BufBaseGameLayer, GJBaseGameLayer) {
         GJBaseGameLayer::activateItemEditTrigger(object);
     }
 
-    void activateItemCompareTrigger(ItemTriggerGameObject* object, gd::vector<int> const& remapKeys) {
+    void activateItemCompareTrigger(ItemTriggerGameObject* object, std::vector<int> const& remapKeys) {
         if (buf.simulating) {
             return;
         }
